@@ -151,6 +151,19 @@ function draw() {
   }
 }
 
+// 雨量顏色分級邏輯 (提供 6 種分類)
+function getRainColor(val) {
+  if (val === "無資料" || isNaN(parseFloat(val))) return [150, 150, 150, 200]; // 灰色
+  let v = parseFloat(val);
+  
+  if (v <= 0)   return [0, 191, 255, 200];   // 天空藍 (0 mm)
+  if (v <= 0.5) return [255, 215, 0, 200];   // 太陽黃 (微量: 0.1~0.5)
+  if (v <= 2)   return [50, 205, 50, 200];   // 酸橙綠 (小雨: 0.6~2.0)
+  if (v <= 10)  return [255, 255, 0, 200];   // 純黃色 (中雨: 2.1~10)
+  if (v <= 30)  return [255, 140, 0, 200];   // 深橘色 (大雨: 10.1~30)
+  return [255, 0, 0, 200];                   // 紅色 (豪雨: > 30)
+}
+
 // 繪製側邊面板
 function drawSidebar() {
   push();
@@ -182,32 +195,38 @@ function drawSidebar() {
       listHoveredStation = station; // 紀錄被清單選中的站
     }
 
-    let rainVal = parseFloat(station.now);
-    fill(isNaN(rainVal) ? 150 : (rainVal > 10 ? [255, 100, 100] : 255));
+    // 清單文字顏色同步級別
+    let c = getRainColor(station.now);
+    fill(c[0], c[1], c[2]); 
     textSize(14);
     noStroke();
     text(`${station.name}:`, 15, y + 5);
     textAlign(RIGHT);
-    text(`${station.now} mm`, sidebarWidth - 15, y + 5);
+    let displayNow = station.now === "無資料" ? "無" : station.now;
+    text(`${displayNow} mm`, sidebarWidth - 15, y + 5);
     textAlign(LEFT);
   });
 
   // --- 5. 顏色圖例 ---
-  let legendY = height - 80;
-  fill(255);
-  text("雨量圖例:", 15, legendY);
-  
-  fill(255, 0, 0);
-  ellipse(25, legendY + 25, 10, 10);
-  fill(255);
-  text("> 10 mm", 40, legendY + 20);
+  let legendY = height - 190;
+  let labels = [
+    { txt: "無降雨 (0)", col: [0, 191, 255] },
+    { txt: "微量 (0.1-0.5)", col: [255, 215, 0] },
+    { txt: "小雨 (0.6-2)", col: [50, 205, 50] },
+    { txt: "中雨 (2.1-10)", col: [255, 255, 0] },
+    { txt: "大雨 (10.1-30)", col: [255, 140, 0] },
+    { txt: "豪雨 (> 30)", col: [255, 0, 0] }
+  ];
 
-  fill(255, 255, 255);
-  stroke(100);
-  ellipse(25, legendY + 50, 10, 10);
-  noStroke();
   fill(255);
-  text("<= 10 mm", 40, legendY + 45);
+  text("雨量圖例 (mm):", 15, legendY);
+
+  labels.forEach((item, i) => {
+    fill(item.col);
+    ellipse(25, legendY + 25 + i * 22, 12, 12);
+    fill(255);
+    text(item.txt, 40, legendY + 20 + i * 22);
+  });
   pop();
 }
 
@@ -267,7 +286,7 @@ function checkAndCombineData() {
       // 2. 如果對照表沒有，嘗試使用 CWA API 抓取的座標
       else if (cwaMetaData) {
         let meta = cwaMetaData.find(m => m.StationName === r.stationName);
-        if (meta) {
+        if (meta && meta.GeoCoordinate && meta.GeoCoordinate.Coordinate) {
           lat = Number(meta.GeoCoordinate.Coordinate[1].StationLatitude);
           lon = Number(meta.GeoCoordinate.Coordinate[0].StationLongitude);
         }
