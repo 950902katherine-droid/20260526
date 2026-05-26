@@ -3,6 +3,8 @@ let cwaMetaData = null;
 let combinedData = [];
 let myMap;
 let canvas;
+let sidebarWidth = 220; // 左側面板寬度
+let listHoveredStation = null; // 紀錄從清單中懸停的站點
 
 // 台北市主要測站經緯度座標對照表 (用於精確定位)
 const stationCoords = {
@@ -49,8 +51,8 @@ function setup() {
   myMap.overlay(canvas);
   
   // 使用不同的代理伺服器嘗試解決 CORS 與 413 問題
-  const rainProxy = 'https://api.codetabs.com/v1/proxy?quest='; // 改用更穩定的代理
-  const metaProxy = 'https://thingproxy.freeboard.io/fetch/'; // 備援大型資料代理
+  const rainProxy = 'https://corsproxy.io/?'; // 適用於雨量資料
+  const metaProxy = 'https://api.allorigins.win/raw?url='; // 適用於較大的測站描述檔
 
   // 台北市雨量 API 網址
   const apiUrl = 'https://wic.gov.taipei/OpenData/API/Rain/Get?stationNo=&loginId=open_rain&dataKey=85452C1D';
@@ -86,49 +88,156 @@ function setup() {
     checkAndCombineData();
   }, (err) => {
     console.error("台北市雨量 API 載入失敗:", err);
-    // 即使失敗也執行整合，這樣才能使用 stationCoords 顯示預設點位
     checkAndCombineData();
   });
+
+  // 初始化時先跑一次，確保在 API 回傳前地圖上就有站點
+  checkAndCombineData();
 }
 
 function draw() {
   // 清除畫布背景，讓底層的地圖能夠透出來
   clear();
   
+  let hoveredStation = null;
+  let totalRain = 0;
+
   if (combinedData.length === 0) {
     textAlign(CENTER, CENTER);
     textSize(20);
     fill(100);
-    text("正在整合測站與雨量資料...", width / 2, height / 2);
+    text("正在連線至 API...", width / 2 + sidebarWidth/2, height / 2);
     return;
   }
 
-  let hoveredStation = null;
-  const radius = 12;
-
-  // 遍歷組合後的資料並標示在地圖上
+  // --- 1. 繪製地圖上的圓標 ---
   for (let station of combinedData) {
-    // 將經緯度轉換為畫布像素位置
     let pos = myMap.latLngToPixel(station.lat, station.lon);
-    
-    // 檢查滑鼠是否在圓點上
+    let rainVal = parseFloat(station.now) || 0;
+    totalRain += rainVal;
+
+    // 判斷圓圈大小：如果滑鼠在地圖圓點上，或滑鼠在左側清單對應站名上，則加大
+    let isSelected = (listHoveredStation && listHoveredStation.name === station.name);
     let d = dist(mouseX, mouseY, pos.x, pos.y);
-    if (d < radius / 2) {
+    let currentRadius = isSelected || d < 10 ? 25 : 12;
+
+    if (d < currentRadius / 2) {
       hoveredStation = station;
-      fill(255, 255, 0); // 懸停時變黃色
+    }
+
+    // 顏色區分：大於 10mm 紅色，其餘白色
+    if (rainVal > 10) {
+      fill(255, 0, 0, 200); // 紅色
+      stroke(255);
     } else {
-      fill(255, 0, 0, 200); // 預設紅色圓標
+      fill(255, 255, 255, 200); // 白色
+      stroke(100);
     }
     
-    noStroke();
-    ellipse(pos.x, pos.y, radius, radius);
+    strokeWeight(1);
+    ellipse(pos.x, pos.y, currentRadius, currentRadius);
   }
 
-  // 如果有站點被懸停，顯示資料視窗
+  // --- 2. 繪製左側資訊面板 ---
+  drawSidebar();
+
+  // --- 3. 繪製右上角天氣特效 ---
+  let avgRain = totalRain / combinedData.length;
+  drawWeatherEffect(avgRain);
+
+  // --- 4. 繪製懸停資料視窗 (Tooltip) ---
   if (hoveredStation) {
     drawTooltip(mouseX, mouseY, hoveredStation);
   }
 }
+
+// 繪製側邊面板
+function drawSidebar() {
+  push();
+  // 背景
+  fill(0, 0, 0, 150);
+  noStroke();
+  rect(0, 0, sidebarWidth, height);
+
+  // 標題
+  fill(255);
+  textSize(16);
+  textAlign(LEFT, TOP);
+  text("測站雨量清單", 15, 20);
+  stroke(255, 100);
+  line(15, 45, sidebarWidth - 15, 45);
+
+  // 測站列表
+  let startY = 60;
+  let lineHeight = 28;
+  listHoveredStation = null; // 重置
+
+  combinedData.forEach((station, i) => {
+    let y = startY + i * lineHeight;
+    
+    // 檢查滑鼠是否懸停在清單項目上
+    if (mouseX > 0 && mouseX < sidebarWidth && mouseY > y && mouseY < y + lineHeight) {
+      fill(255, 255, 0, 100);
+      rect(0, y, sidebarWidth, lineHeight);
+      listHoveredStation = station; // 紀錄被清單選中的站
+    }
+
+    let rainVal = parseFloat(station.now);
+    fill(isNaN(rainVal) ? 150 : (rainVal > 10 ? [255, 100, 100] : 255));
+    textSize(14);
+    noStroke();
+    text(`${station.name}:`, 15, y + 5);
+    textAlign(RIGHT);
+    text(`${station.now} mm`, sidebarWidth - 15, y + 5);
+    textAlign(LEFT);
+  });
+
+  // --- 5. 顏色圖例 ---
+  let legendY = height - 80;
+  fill(255);
+  text("雨量圖例:", 15, legendY);
+  
+  fill(255, 0, 0);
+  ellipse(25, legendY + 25, 10, 10);
+  fill(255);
+  text("> 10 mm", 40, legendY + 20);
+
+  fill(255, 255, 255);
+  stroke(100);
+  ellipse(25, legendY + 50, 10, 10);
+  noStroke();
+  fill(255);
+  text("<= 10 mm", 40, legendY + 45);
+  pop();
+}
+
+// 右上角天氣特效
+function drawWeatherEffect(avgRain) {
+  push();
+  translate(width - 80, 80);
+  if (avgRain > 0.5) {
+    // 下雨效果 (藍色線條)
+    stroke(100, 150, 255);
+    strokeWeight(3);
+    for(let i=0; i<5; i++) {
+      let xOff = sin(frameCount * 0.1 + i) * 10;
+      line(-20 + i*10 + xOff, -20 + (frameCount % 20), -15 + i*10 + xOff, 0 + (frameCount % 20));
+    }
+  } else {
+    // 大太陽效果
+    noStroke();
+    fill(255, 200, 0);
+    ellipse(0, 0, 60, 60);
+    // 光芒
+    stroke(255, 200, 0);
+    strokeWeight(4);
+    for (let a = 0; a < TWO_PI; a += PI / 4) {
+      line(sin(a) * 40, cos(a) * 40, sin(a) * 55, cos(a) * 55);
+    }
+  }
+  pop();
+}
+
 
 // 整合兩份資料的邏輯
 function checkAndCombineData() {
